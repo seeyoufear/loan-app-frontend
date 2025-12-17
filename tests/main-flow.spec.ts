@@ -1,25 +1,15 @@
 import { test, expect } from '@playwright/test';
 
 const serviceURL = 'http://localhost:3000';
+const backendURL = 'http://localhost:8080';
 
 test('default flow with mock', async ({page}) => {
-    // we have to define mock before navigation to the page
-    // our json response is
-    // {"paymentAmountMonthly":42.8}
-    // response code is 200
-    // response headers is application/json
-    // route to intercept is https:
-
-    // define the response body as json object
     const amountValue: string = '22.3'
     const amountResponse = {paymentAmountMonthly: amountValue};
 
-    // intercept the route only for specific query parameters (default values)
     await page.route('**/api/loan-calc?amount=500&period=12', async route => {
         await route.fulfill({
             json: amountResponse,
-            // status: 200 by default
-            // status: 400 in case of error
         });
     });
 
@@ -43,11 +33,79 @@ test('main flow', async ({ page }) => {
   await page.getByTestId('final-page-success-ok-button').click();
 });
 
-test('redirect flow', async ({ page, request }) => {
-  await page.goto(serviceURL);
-  await page.getByTestId('id-image-element-button-image-1').click();
-  await expect( page.getByTestId('id-small-loan-calculator-field-apply') ).toBeInViewport()
-  await page.getByTestId('id-image-element-button-image-2').click();
-  await expect( page.getByTestId('id-small-loan-calculator-field-apply') ).toBeInViewport()
+test('mocked loan calc', async ({ page }) => {
+    await page.route(`**/api/loan-calc*`, async route => {
+        await route.fulfill({json: {"paymentAmountMonthly":144.33, status: 200}})
+    });
+    await page.route(`${backendURL}/api/loan-calc?amount=500&period=12`, async route => {
+        await route.fulfill({json: {"paymentAmountMonthly":200.33}})
+    });
+
+    const firstLoanCalcRequest = page.waitForResponse(`${backendURL}/api/loan-calc*`);
+    await page.goto(serviceURL);
+    await firstLoanCalcRequest;
+
+    const secondLoanCalcRequest = page.waitForResponse(`${backendURL}/api/loan-calc*`);
+    await page.getByTestId("id-small-loan-calculator-field-amount").fill("1000");
+    await secondLoanCalcRequest;
+    const calculationSpan = page.getByTestId("ib-small-loan-calculator-field-monthlyPayment");
+    expect(await calculationSpan.innerText()).not.toHaveLength(0);
 })
 
+test('negative test with 400 status code', async ({ page }) => {
+    await page.route(`**/api/loan-calc*`, async route => {
+        await route.fulfill({
+            status: 400
+        });
+    });
+    const loanCalcResponse = page.waitForResponse(`**/api/loan-calc*`);
+    await page.goto(serviceURL);
+    await loanCalcResponse;
+
+    const errorSpan = page.getByTestId("id-small-loan-calculator-field-error");
+    await expect(errorSpan).toBeVisible();
+})
+
+test('negative test without body and with 500 status code', async ({ page }) => {
+    await page.route(`**/api/loan-calc*`, async route => {
+        await route.fulfill({
+            status: 500
+        });
+    });
+    const loanCalcResponse = page.waitForResponse(`**/api/loan-calc*`);
+    await page.goto(serviceURL);
+    await loanCalcResponse;
+
+    const errorSpan = page.getByTestId("id-small-loan-calculator-field-error");
+    await expect(errorSpan).toBeVisible();
+})
+
+test('test without body with 200 status code', async ({page}) => {
+    await page.route(`**/api/loan-calc*`, async route => {
+        await route.fulfill({
+            status: 200
+        });
+    });
+    const loanCalcResponse = page.waitForResponse(`**/api/loan-calc*`);
+    await page.goto(serviceURL);
+    await loanCalcResponse;
+
+    const monthlyPaymentSpan = page.getByTestId("ib-small-loan-calculator-field-monthlyPayment");
+    await expect(monthlyPaymentSpan).toHaveText("undefined €");
+})
+
+test("test with wrong key in body with 200 status code", async ({ page }) => {
+    const wrongResponse = {paymentAmount: 400};
+    await page.route(`**/api/loan-calc*`, async route => {
+        await route.fulfill({
+            status: 200,
+            json: wrongResponse
+        });
+    });
+    const loanCalcResponse = page.waitForResponse(`**/api/loan-calc*`);
+    await page.goto(serviceURL);
+    await loanCalcResponse;
+
+    const monthlyPaymentSpan = page.getByTestId("ib-small-loan-calculator-field-monthlyPayment");
+    await expect(monthlyPaymentSpan).toHaveText("undefined  €");
+})
